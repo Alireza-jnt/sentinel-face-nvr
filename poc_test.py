@@ -1,21 +1,53 @@
+import sys
 import time
+from urllib.parse import urlparse
+
 import cv2
 from app.face_engine import FaceEngine
 
 THRESHOLD = 0.45
 
 
+def parse_source(raw_source: str):
+    src = raw_source.strip()
+    if not src or src == "0":
+        return 0
+    if src.isdigit():
+        return int(src)
+
+    # اگر کاربر لینک IP Webcam رو بدون /video وارد کرد، خودکار اضافه کن
+    if src.startswith(("http://", "https://")):
+        parsed = urlparse(src)
+        if parsed.path in ("", "/"):
+            src = src.rstrip("/") + "/video"
+            print(f"[INFO] Auto-appended '/video' -> {src}")
+
+    return src
+
+
 def main():
+    # امکان دادن آدرس هم از طریق آرگومان ترمینال و هم سوال مستقیم
+    if len(sys.argv) > 1:
+        raw_source = sys.argv[1]
+    else:
+        raw_source = input(
+            "Enter IP Webcam URL (e.g. http://192.168.1.5:8080/video) or press Enter for Webcam [0]: "
+        )
+
+    source = parse_source(raw_source)
+
     print("[1/2] Loading InsightFace model (buffalo_sc)...")
     engine = FaceEngine()
 
-    print("[2/2] Opening webcam...")
-    cap = cv2.VideoCapture(0)
+    print(f"[2/2] Connecting to video source: {source} ...")
+    cap = cv2.VideoCapture(source)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
     if not cap.isOpened():
-        print("ERROR: Webcam not found! Check camera permissions or index.")
+        print(f"ERROR: Could not open video source: {source}")
+        print("Check that your phone and PC are on the same Wi-Fi and IP Webcam server is started.")
         return
 
-    # لیست موقت در RAM (دقیقاً همون چالشی که آخر جلسه به استاد می‌گی!)
     known_faces = []
     last_print = 0.0
 
@@ -26,9 +58,15 @@ def main():
 
     while True:
         ret, frame = cap.read()
-        if not ret:
-            print("Failed to grab frame.")
+        if not ret or frame is None:
+            print("Stream interrupted or failed to grab frame.")
             break
+
+        # کوچک‌سازی فریم‌های خیلی بزرگ گوشی برای سرعت بیشتر و جا شدن در صفحه
+        h, w = frame.shape[:2]
+        if w > 960:
+            scale = 960.0 / w
+            frame = cv2.resize(frame, (960, int(h * scale)))
 
         detections = engine.detect_and_embed(frame)
         now = time.time()
@@ -56,13 +94,11 @@ def main():
                 2,
             )
 
-            # چاپ عدد شباهت در ترمینال هر نیم ثانیه (برای نشون دادن به استاد)
             if now - last_print > 0.5:
                 status = "MATCH" if match else "NO MATCH"
                 print(f"[{status}] Cosine Similarity: {score:.4f} | Threshold: {THRESHOLD}")
                 last_print = now
 
-        # راهنمای کلیدها روی تصویر
         cv2.putText(
             frame,
             "Keys: [E] Enroll  [R] Reset  [Q] Quit",
